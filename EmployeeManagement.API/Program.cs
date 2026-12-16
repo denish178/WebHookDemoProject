@@ -11,7 +11,7 @@ builder.Services.AddOpenApi();
 // Register WebhookService with HttpClient
 builder.Services.AddHttpClient<WebhookService>(client =>
 {
-    client.BaseAddress = new Uri("http://localhost:5002/");
+    client.BaseAddress = new Uri("http://localhost:5123/");
 });
 
 var app = builder.Build();
@@ -27,3 +27,5 @@ app.UseHttpsRedirection();
 app.MapControllers();
 
 app.Run();
+
+public partial class Program { }

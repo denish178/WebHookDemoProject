@@ -71,6 +71,11 @@ public class WebhookController : ControllerBase
                 "Webhook secret is not configured.");
         }
 
+        // Validate empty request body
+        if(Request.ContentLength == 0){
+            return BadRequest("Webhook payload cannot be empty.");
+        }
+
         // 6. Read exact raw request body
         using var memoryStream = new MemoryStream();
         await Request.Body.CopyToAsync(memoryStream);
@@ -95,7 +100,18 @@ public class WebhookController : ControllerBase
             payloadBytes.Length);
 
         // 8. Generate expected HMAC
-        byte[] key = Convert.FromBase64String(secret);
+        byte[] key;
+
+        try
+        {
+            key = Convert.FromBase64String(secret);
+        }
+        catch (FormatException)
+        {
+        return StatusCode(
+            StatusCodes.Status500InternalServerError,
+            "Webhook secret configuration is invalid.");
+        }
 
         byte[] expectedHash =
             HMACSHA256.HashData(key, signedData);
@@ -115,41 +131,50 @@ public class WebhookController : ControllerBase
         }
 
         // 10. Deserialize verified payload
-        var request = JsonSerializer.Deserialize<EmployeeWebhookRequest>(
-            payloadBytes,
-            new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            });
+EmployeeWebhookRequest? webhookRequest;
 
-        if (request is null)
+try
+{
+    webhookRequest = JsonSerializer.Deserialize<EmployeeWebhookRequest>(
+        payloadBytes,
+        new JsonSerializerOptions
         {
-            return BadRequest("Invalid webhook payload.");
-        }
+            PropertyNameCaseInsensitive = true
+        });
+}
+catch (JsonException)
+{
+    return BadRequest("Invalid webhook JSON payload.");
+}
 
-        // 11. Validate Event ID
-if (string.IsNullOrWhiteSpace(request.EventId))
+if (webhookRequest is null)
+{
+    return BadRequest("Invalid webhook payload.");
+}
+
+// 11. Validate Event ID
+if (string.IsNullOrWhiteSpace(webhookRequest.EventId))
 {
     return BadRequest("Event ID is required.");
 }
 
 // 12. Check for duplicate event
 bool isNewEvent = _processedEventStore.TryMarkAsProcessed(
-    request.EventId);
+    webhookRequest.EventId);
 
 if (!isNewEvent)
 {
     return Conflict("Duplicate webhook event detected.");
 }
 
-        Console.WriteLine("Verified Webhook Received!");
-        Console.WriteLine($"Event ID: {request.EventId}");
-        Console.WriteLine($"Event Type: {request.EventType}");
-        Console.WriteLine($"Employee: {request.EmployeeName}");
+Console.WriteLine("Verified Webhook Received!");
+Console.WriteLine($"Event ID: {webhookRequest.EventId}");
+Console.WriteLine($"Event Type: {webhookRequest.EventType}");
+Console.WriteLine($"Employee: {webhookRequest.EmployeeName}");
 
-        return Ok(new
-        {
-            message = "Webhook signature and timestamp verified."
-        });
-    }
+return Ok(new
+{
+    message = "Webhook signature and timestamp verified."
+});
+}
 }

@@ -1,4 +1,3 @@
-
 using System.Net.Http.Headers;
 using System.Text.Json;
 using EmployeeManagement.API.Models;
@@ -67,9 +66,28 @@ public class WebhookService
             "X-Webhook-Signature",
             signature);
 
-        // 8. Send request
-        using var response = await _httpClient.SendAsync(request);
+                // 8. Send request
+        try
+        {
+            using var response = await _httpClient.SendAsync(request);
 
-        response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorMessage = await response.Content.ReadAsStringAsync();
+
+                throw new HttpRequestException(
+                    $"Webhook failed. Status: {(int)response.StatusCode}, Response: {errorMessage}");
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            Console.WriteLine($"Webhook network/HTTP error: {ex.Message}");
+            throw;
+        }
+        catch (TaskCanceledException ex)
+        {
+            Console.WriteLine($"Webhook request timed out: {ex.Message}");
+            throw;
+        }
     }
 }
