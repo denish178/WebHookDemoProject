@@ -20,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../ApiGateway/ApiGateway.csproj" />
     <ProjectReference Include="..\EmployeeManagement.API\EmployeeManagement.API.csproj" />
     <ProjectReference Include="..\Notification.API\Notification.API.csproj" />
   </ItemGroup>

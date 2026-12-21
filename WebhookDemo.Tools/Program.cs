@@ -7,6 +7,7 @@ using Webhook.Shared;
 
 const string consumerSecrets = "e9e913ec-c6bc-4318-a852-6a255ee22681";
 const string providerSecrets = "69dc6fbd-e401-4d7e-95ac-ea0a84423b33";
+const string gatewaySecrets = "e38a9cab-41eb-4b07-b51d-3affd54c9261";
 var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
 var command = args.FirstOrDefault() ?? "help";
 if (command == "setup")
@@ -22,10 +23,14 @@ if (command == "setup")
         HmacKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
         JwtKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
     };
-    foreach (var secretId in new[] { consumerSecrets, providerSecrets })
+    foreach (var secretId in new[] { consumerSecrets, providerSecrets, gatewaySecrets })
     {
-        foreach (var (name, value) in new[] { ("EncryptionKey", keys.EncryptionKey),
-            ("HmacKey", keys.HmacKey), ("JwtKey", keys.JwtKey), ("Issuer", keys.Issuer) })
+        // The Gateway authenticates JWTs but does not decrypt or sign payloads.
+        var values = secretId == gatewaySecrets
+            ? new[] { ("JwtKey", keys.JwtKey), ("Issuer", keys.Issuer) }
+            : new[] { ("EncryptionKey", keys.EncryptionKey), ("HmacKey", keys.HmacKey),
+                ("JwtKey", keys.JwtKey), ("Issuer", keys.Issuer) };
+        foreach (var (name, value) in values)
         {
             var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var arg in new[] { "user-secrets", "set", "--id", secretId, "Security:" + name, value })
@@ -37,7 +42,7 @@ if (command == "setup")
             if (process.ExitCode != 0) throw new InvalidOperationException(error);
         }
     }
-    Console.WriteLine("Configured matching security keys in both APIs' local user-secrets stores.");
+    Console.WriteLine("Configured API security keys and Gateway JWT settings in local user-secrets stores.");
     Console.WriteLine("Run: dotnet run --project WebhookDemo.Tools -- postman");
 }
 else if (command is "token" or "postman")
@@ -60,8 +65,9 @@ else if (command is "token" or "postman")
             id = Guid.NewGuid(), name = "WebhookDemo Local",
             values = new[]
             {
-                new { key = "consumerUrl", value = "http://localhost:5123", enabled = true },
-                new { key = "providerUrl", value = "http://localhost:5086", enabled = true },
+                new { key = "gatewayUrl", value = "http://localhost:7000", enabled = true },
+                new { key = "consumerUrl", value = "http://localhost:7000/consumer", enabled = true },
+                new { key = "providerUrl", value = "http://localhost:7000/provider", enabled = true },
                 new { key = "clientToken", value = security.CreateToken(SecurityAudience.Client), enabled = true },
                 new { key = "providerToken", value = security.CreateToken(SecurityAudience.Provider), enabled = true }
             },

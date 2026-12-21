@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "WebhookDemo - Secure asynchronous employee flow",
+    "name": "WebhookDemo - Ocelot Gateway employee flow",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Run dotnet run --project WebhookDemo.Tools -- setup, then -- postman. Import the generated local.environment.json and select it. Start both APIs, then run this collection IN ORDER with a 250 ms request delay. Tokens expire after 15 minutes. Regenerate the environment when needed. Service security rejection cases are also covered by the automated .NET tests."
+    "description": "Run dotnet run --project WebhookDemo.Tools -- setup, then -- postman. Import the generated local.environment.json and select it. Start ApiGateway, Notification.API and EmployeeManagement.API. Run this collection IN ORDER with a 250 ms request delay. Every request uses Ocelot at http://localhost:7000, including internal Provider submissions and callbacks. Tokens expire after 15 minutes; regenerate the environment when needed."
   },
   "auth": {
     "type": "bearer",
@@ -26,7 +26,7 @@
           }
         ],
         "url": "{{consumerUrl}}/api/employees",
-        "description": "Client submits plain employee JSON. Notification.API handles encryption, HMAC and service JWT internally. Rejected is the configured demo business failure.",
+        "description": "Postman -> Ocelot Gateway -> Notification.API -> Ocelot -> EmployeeManagement.API. The APIs handle payload encryption, HMAC and service JWTs. Rejected triggers the configured demo business failure.",
         "body": {
           "mode": "raw",
           "raw": "[\n  {\n    \"name\": \"Amit Gupta\",\n    \"department\": \"IT\"\n  },\n  {\n    \"name\": \"Neha Sharma\",\n    \"department\": \"HR\"\n  },\n  {\n    \"name\": \"Raj Patel\",\n    \"department\": \"Rejected\"\n  }\n]",
@@ -318,6 +318,66 @@
             "type": "text/javascript",
             "exec": [
               "pm.test(\"Client cannot invoke service callback\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 - Verify Gateway pagination",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{gatewayUrl}}/consumer/api/employees?skip=0&take=1"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Gateway forwards pagination query\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json()).to.have.length(1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 - Reject unconfigured Gateway route",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{gatewayUrl}}/unconfigured"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Gateway exposes only configured routes\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 - Reject client token on Provider route",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{gatewayUrl}}/provider/api/employees/requests/{{requestId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Client JWT cannot access Provider routes\", () => pm.response.to.have.status(403));"
             ]
           }
         }

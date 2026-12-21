@@ -2,7 +2,7 @@
 # Submit employees through Notification.API/Notification.API.http or the Postman collection.
 # For diagnostics, generate a Provider token and paste it below:
 # dotnet run --project WebhookDemo.Tools -- token employee-provider
-@provider = http://localhost:5086
+@provider = http://localhost:7000/provider
 @providerToken = REPLACE_WITH_PROVIDER_JWT
 @requestId = 00000000-0000-0000-0000-000000000000
 

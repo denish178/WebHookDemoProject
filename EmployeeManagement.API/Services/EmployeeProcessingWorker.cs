@@ -9,7 +9,7 @@ namespace EmployeeManagement.API.Services;
 public sealed class ProcessingOptions
 {
     public int DelayMilliseconds { get; set; } = 2000;
-    public string CallbackUrl { get; set; } = "http://localhost:5123/api/webhooks/employee";
+    public string CallbackUrl { get; set; } = "http://localhost:7000/consumer/api/webhooks/employee";
     public string RejectedDepartment { get; set; } = "Rejected";
 }
 

@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Notification.API.Data;
+using Ocelot.Requester;
 using Webhook.Shared;
 
 namespace WebhookDemo.Tests;
@@ -33,15 +34,21 @@ public sealed class TestFlow : IDisposable
     public WebApplicationFactory<EmployeeManagement.API.TestAssemblyMarker> Provider { get; private set; }
     public HttpClient Client { get; }
     public HttpClient ProviderHttp { get; private set; }
+    public WebApplicationFactory<ApiGateway.TestAssemblyMarker>? Gateway { get; }
+    public HttpClient? GatewayHttp { get; }
+    public bool UseGateway { get; }
+    public System.Collections.Concurrent.ConcurrentQueue<string> GatewayDownstreamPaths { get; } = new();
+    public bool GatewayProviderUnavailable;
     public int CallbackFailuresRemaining;
     public bool ProviderUnavailable;
     public bool LoseAcknowledgement;
     public Func<AcceptedEmployee, Task>? BeforeAcknowledgement;
     public int DelayMilliseconds { get; }
 
-    public TestFlow(bool worker = true, int delayMilliseconds = 500)
+    public TestFlow(bool worker = true, int delayMilliseconds = 500, bool gateway = false)
     {
         DelayMilliseconds = delayMilliseconds;
+        UseGateway = gateway;
         Directory.CreateDirectory(DirectoryPath);
         Consumer = new ConsumerFactory(this);
         Provider = new ProviderFactory(this, worker);
@@ -49,6 +56,13 @@ public sealed class TestFlow : IDisposable
         Client = Consumer.CreateClient();
         Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             Security.CreateToken(SecurityAudience.Client));
+        if (gateway)
+        {
+            Gateway = new GatewayFactory(this);
+            GatewayHttp = Gateway.CreateClient();
+            GatewayHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+                Security.CreateToken(SecurityAudience.Client));
+        }
     }
 
     public async Task<List<EmployeeRequest>> Submit(params EmployeeInput[] employees)
@@ -94,10 +108,12 @@ public sealed class TestFlow : IDisposable
 
     public void Dispose()
     {
+        GatewayHttp?.Dispose();
         Client.Dispose();
         ProviderHttp.Dispose();
         Provider.Dispose();
         Consumer.Dispose();
+        Gateway?.Dispose();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         Directory.Delete(DirectoryPath, true);
     }
@@ -113,6 +129,11 @@ public sealed class TestFlow : IDisposable
         ["ConnectionStrings:Notification"] = "Data Source=" + ConsumerFile,
         ["ConnectionStrings:Provider"] = "Data Source=" + ProviderFile,
         ["Processing:DelayMilliseconds"] = DelayMilliseconds.ToString(),
+        // Isolated API tests use direct TestServer calls; Gateway tests route every hop
+        // through the real Ocelot pipeline, including submissions and callbacks.
+        ["Provider:BaseUrl"] = UseGateway ? "http://gateway/provider/" : "http://provider/",
+        ["Processing:CallbackUrl"] = UseGateway ? "http://gateway/consumer/api/webhooks/employee"
+            : "http://consumer/api/webhooks/employee",
         ["Logging:LogLevel:Default"] = "Error",
         ["Logging:LogLevel:Microsoft.EntityFrameworkCore"] = "Error"
     };
@@ -128,7 +149,8 @@ public sealed class TestFlow : IDisposable
                 .ConfigurePrimaryHttpMessageHandler(() => new RouteHandler(async (request, ct) =>
                 {
                     if (flow.ProviderUnavailable) throw new HttpRequestException("Provider offline.");
-                    using var invoker = new HttpMessageInvoker(flow.Provider.Server.CreateHandler());
+                    using var invoker = new HttpMessageInvoker(flow.UseGateway
+                        ? flow.Gateway!.Server.CreateHandler() : flow.Provider.Server.CreateHandler());
                     var response = await invoker.SendAsync(request, ct);
                     if (response.StatusCode == HttpStatusCode.Accepted)
                     {
@@ -165,10 +187,53 @@ public sealed class TestFlow : IDisposable
                     {
                         if (Interlocked.Decrement(ref flow.CallbackFailuresRemaining) >= 0)
                             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-                        using var invoker = new HttpMessageInvoker(flow.Consumer.Server.CreateHandler());
+                        using var invoker = new HttpMessageInvoker(flow.UseGateway
+                            ? flow.Gateway!.Server.CreateHandler() : flow.Consumer.Server.CreateHandler());
                         return await invoker.SendAsync(request, ct);
                     }));
             });
+        }
+    }
+
+    private sealed class GatewayFactory(TestFlow flow) : WebApplicationFactory<ApiGateway.TestAssemblyMarker>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Security:JwtKey"] = Keys.JwtKey,
+                ["Security:Issuer"] = Keys.Issuer,
+                ["Logging:LogLevel:Default"] = "Critical"
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(flow);
+                // Extend the existing Ocelot registration; calling AddOcelot again would
+                // bind the route collection twice and fail duplicate-route validation.
+                services.AddTransient<GatewayDispatchHandler>();
+                services.AddTransient(sp => new GlobalDelegatingHandler(sp.GetRequiredService<GatewayDispatchHandler>()));
+            });
+        }
+    }
+
+    // Replace only Ocelot's network transport. Routing, authentication, header/body
+    // forwarding and response propagation still run through the production middleware.
+    public sealed class GatewayDispatchHandler(TestFlow flow) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            flow.GatewayDownstreamPaths.Enqueue(uri.AbsolutePath);
+            if (uri.Port == 5086 && flow.GatewayProviderUnavailable)
+                throw new HttpRequestException("Provider unavailable behind the Gateway.");
+            using var invoker = new HttpMessageInvoker(uri.Port switch
+            {
+                5123 => flow.Consumer.Server.CreateHandler(),
+                5086 => flow.Provider.Server.CreateHandler(),
+                _ => throw new InvalidOperationException("Unexpected Gateway downstream destination.")
+            });
+            return await invoker.SendAsync(request, ct);
         }
     }
 

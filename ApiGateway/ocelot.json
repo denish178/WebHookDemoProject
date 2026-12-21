@@ -1,0 +1,155 @@
+{
+  "Routes": [
+    {
+      "Key": "consumer-employees",
+      "UpstreamPathTemplate": "/consumer/api/employees",
+      "UpstreamHttpMethod": [
+        "GET",
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/employees",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "localhost",
+          "Port": 5123
+        }
+      ],
+      "AuthenticationOptions": {
+        "AuthenticationProviderKeys": [
+          "Bearer"
+        ]
+      },
+      "RouteClaimsRequirement": {
+        "aud": "notification-client"
+      },
+      "Timeout": 1020
+    },
+    {
+      "Key": "consumer-employee",
+      "UpstreamPathTemplate": "/consumer/api/employees/{requestId}",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/employees/{requestId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "localhost",
+          "Port": 5123
+        }
+      ],
+      "AuthenticationOptions": {
+        "AuthenticationProviderKeys": [
+          "Bearer"
+        ]
+      },
+      "RouteClaimsRequirement": {
+        "aud": "notification-client"
+      }
+    },
+    {
+      "Key": "consumer-submission",
+      "UpstreamPathTemplate": "/consumer/api/employees/submissions/{submissionId}",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/employees/submissions/{submissionId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "localhost",
+          "Port": 5123
+        }
+      ],
+      "AuthenticationOptions": {
+        "AuthenticationProviderKeys": [
+          "Bearer"
+        ]
+      },
+      "RouteClaimsRequirement": {
+        "aud": "notification-client"
+      }
+    },
+    {
+      "Key": "consumer-callback",
+      "UpstreamPathTemplate": "/consumer/api/webhooks/employee",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/webhooks/employee",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "localhost",
+          "Port": 5123
+        }
+      ],
+      "AuthenticationOptions": {
+        "AuthenticationProviderKeys": [
+          "Bearer"
+        ]
+      },
+      "RouteClaimsRequirement": {
+        "aud": "notification-callback"
+      }
+    },
+    {
+      "Key": "provider-submit",
+      "UpstreamPathTemplate": "/provider/api/employees",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/employees",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "localhost",
+          "Port": 5086
+        }
+      ],
+      "AuthenticationOptions": {
+        "AuthenticationProviderKeys": [
+          "Bearer"
+        ]
+      },
+      "RouteClaimsRequirement": {
+        "aud": "employee-provider"
+      },
+      "DownstreamHeaderTransform": {
+        "Location": "{DownstreamBaseUrl}, {BaseUrl}/provider"
+      }
+    },
+    {
+      "Key": "provider-status",
+      "UpstreamPathTemplate": "/provider/api/employees/requests/{requestId}",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/employees/requests/{requestId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "localhost",
+          "Port": 5086
+        }
+      ],
+      "AuthenticationOptions": {
+        "AuthenticationProviderKeys": [
+          "Bearer"
+        ]
+      },
+      "RouteClaimsRequirement": {
+        "aud": "employee-provider"
+      }
+    }
+  ],
+  "GlobalConfiguration": {
+    "BaseUrl": "http://localhost:7000",
+    "Timeout": 30,
+    "HttpHandlerOptions": {
+      "AllowAutoRedirect": false,
+      "UseCookieContainer": false
+    }
+  }
+}

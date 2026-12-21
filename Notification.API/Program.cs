@@ -11,7 +11,7 @@ builder.Services.AddDbContext<NotificationDbContext>(options => options.UseSqlit
     builder.Configuration.GetConnectionString("Notification") ?? "Data Source=notification.db"));
 builder.Services.AddHttpClient<ProviderClient>(client =>
 {
-    client.BaseAddress = new Uri(builder.Configuration["Provider:BaseUrl"] ?? "http://localhost:5086/");
+    client.BaseAddress = new Uri(builder.Configuration["Provider:BaseUrl"] ?? "http://localhost:7000/provider/");
     client.Timeout = TimeSpan.FromSeconds(10);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 

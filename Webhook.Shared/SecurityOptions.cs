@@ -1,17 +1,31 @@
 namespace Webhook.Shared;
 
-public sealed class SecurityOptions
+// The Gateway only needs JWT settings; payload encryption/HMAC keys remain with the APIs.
+public class JwtOptions
+{
+    public string JwtKey { get; set; } = "";
+    public string Issuer { get; set; } = "WebhookDemo";
+
+    public bool HasValidJwtSettings()
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(Issuer) && Convert.FromBase64String(JwtKey).Length == 32;
+        }
+        catch (FormatException) { return false; }
+    }
+}
+
+public sealed class SecurityOptions : JwtOptions
 {
     public string EncryptionKey { get; set; } = "";
     public string HmacKey { get; set; } = "";
-    public string JwtKey { get; set; } = "";
-    public string Issuer { get; set; } = "WebhookDemo";
 
     public bool IsValid()
     {
         try
         {
-            return !string.IsNullOrWhiteSpace(Issuer) &&
+            return HasValidJwtSettings() &&
                 Convert.FromBase64String(EncryptionKey).Length == 32 &&
                 Convert.FromBase64String(HmacKey).Length == 32 &&
                 Convert.FromBase64String(JwtKey).Length == 32 &&

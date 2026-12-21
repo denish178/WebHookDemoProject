@@ -1,6 +1,6 @@
-# WebhookDemo: secure asynchronous employee processing
+# WebhookDemo: Ocelot Gateway and secure asynchronous employee processing
 
-Two ASP.NET Core **.NET 11** APIs demonstrate encrypted requests, immediate acceptance, background processing and authenticated callbacks. `Notification.API` is the **Consumer** and the Postman entry point. `EmployeeManagement.API` is the **Provider**.
+Three ASP.NET Core **.NET 11** applications demonstrate Ocelot routing, encrypted requests, immediate acceptance, background processing and authenticated callbacks. `ApiGateway` is the Postman entry point. `Notification.API` is the **Consumer**, and `EmployeeManagement.API` is the **Provider**.
 
 ## Quick start
 
@@ -14,35 +14,89 @@ dotnet run --project WebhookDemo.Tools -- setup
 dotnet run --project WebhookDemo.Tools -- postman
 ```
 
-`setup` generates three independent random 32-byte keys and saves matching values in both APIs' local **.NET user-secrets** stores. Running it again preserves the Consumer's valid keys and synchronizes the Provider. Stop both APIs before running setup. No secret keys are written into the repository. Environment variables override user-secrets.
+`setup` generates three independent random 32-byte keys and saves matching values in both APIs' local **.NET user-secrets** stores. The Gateway receives only the JWT key and issuer; it does not receive payload encryption or HMAC keys. Running it again preserves the Consumer's valid keys and synchronizes the Provider and Gateway. Stop all three applications before running setup. No secret keys are written into the repository. Environment variables override user-secrets.
 
-Start each API in a separate terminal:
+Start the Gateway and each API in a separate terminal:
 
 ```sh
-# Terminal 1: Consumer, accepts employee batches and Provider callbacks.
+# Terminal 1: Gateway, the shared entry point for Postman and service traffic.
+dotnet run --project ApiGateway --launch-profile http
+```
+
+```sh
+# Terminal 2: Consumer, accepts employee batches and Provider callbacks.
 dotnet run --project Notification.API --launch-profile http
 ```
 
 ```sh
-# Terminal 2: Provider, accepts encrypted requests and processes its persistent queue.
+# Terminal 3: Provider, accepts encrypted requests and processes its persistent queue.
 dotnet run --project EmployeeManagement.API --launch-profile http
 ```
 
-The local URLs are `http://localhost:5123` (Consumer) and `http://localhost:5086` (Provider).
+The local URLs are `http://localhost:7000` (Gateway), `http://localhost:5123` (Consumer) and `http://localhost:5086` (Provider). Postman uses `http://localhost:7000/consumer`; Provider diagnostics use `http://localhost:7000/provider`.
+
+## Ocelot Gateway routing
+
+```mermaid
+sequenceDiagram
+    participant P as Postman
+    participant G as Ocelot Gateway :7000
+    participant C as Notification.API :5123
+    participant E as EmployeeManagement.API :5086
+    P->>G: Employee batch + client JWT
+    G->>C: Forward authorized client request
+    loop Each employee
+        C->>G: Encrypted submission + HMAC + Provider JWT
+        G->>E: Forward encrypted bytes and headers
+        E-->>G: 202 Accepted + unique GUID
+        G-->>C: Provider acknowledgement
+    end
+    C-->>G: Batch GUIDs and statuses
+    G-->>P: 202 Accepted
+    loop Background processing of each employee
+        E->>G: Encrypted result + HMAC + callback JWT
+        G->>C: Forward authenticated callback
+        C-->>G: Persist final result; 200 OK
+        G-->>E: Delivery acknowledgement
+    end
+    P->>G: GET persisted employee status
+    G->>C: Forward status lookup
+    C-->>G: Success or Failed with final JSON
+    G-->>P: Persisted result
+```
+
+`ApiGateway/ocelot.json` defines explicit routes. The Gateway validates the JWT and the audience required by the selected route. The downstream API independently validates authentication, and continues to own HMAC verification, decryption, JSON validation and persistence. Ocelot forwards the encrypted body and `Authorization`, `X-Webhook-Timestamp`, and `X-Webhook-Signature` headers without transforming them.
+
+| Upstream route on port 7000 | Method | Downstream API route | Required JWT audience |
+|---|---|---|---|
+| `/consumer/api/employees` | GET, POST | Consumer `/api/employees` | `notification-client` |
+| `/consumer/api/employees/{requestId}` | GET | Consumer employee lookup | `notification-client` |
+| `/consumer/api/employees/submissions/{submissionId}` | GET | Consumer submission lookup | `notification-client` |
+| `/consumer/api/webhooks/employee` | POST | Consumer callback | `notification-callback` |
+| `/provider/api/employees` | POST | Provider `/api/employees` | `employee-provider` |
+| `/provider/api/employees/requests/{requestId}` | GET | Provider request diagnostics | `employee-provider` |
+
+Query strings, downstream status codes and response bodies are forwarded. The Provider's 202 `Location` header is rewritten to its Gateway `/provider/...` route so clients can follow it. An unconfigured route returns 404. Missing/invalid JWTs return 401; the wrong route audience returns 403. An unavailable downstream service returns 502. Gateway timeouts use a 30-second default; the employee-batch route allows 1020 seconds to cover up to 100 sequential ten-second Provider acknowledgement timeouts. The APIs retain their ten-second service HTTP timeouts. A Gateway 502/503 or timeout does not prove that an employee was rejected; inspect persisted records before resubmitting.
+
+The Gateway does not automatically retry POSTs or follow redirects. Its route configuration is included in build/publish output. After changing routing settings, restart the Gateway.
+
+To override downstream addresses, edit the deployment copy of `ocelot.json` or use environment variables. Routes 0–3 target the Consumer and routes 4–5 target the Provider. For example, change each applicable `Routes__<index>__DownstreamHostAndPorts__0__Host` and `Routes__<index>__DownstreamHostAndPorts__0__Port`. `GlobalConfiguration__BaseUrl` sets the public Gateway URL. When changing its port, also update `Provider__BaseUrl`, `Processing__CallbackUrl`, and the Postman environment.
+
+For local deployment, bind services to loopback as shown. In deployment, keep downstream ports private and expose the Gateway over HTTPS. The Gateway shares a symmetric JWT signing key for this demo; production should validate tokens using the public keys published by an established identity provider.
 
 ## Postman verification
 
 1. Import `postman/WebhookDemo.postman_collection.json`.
 2. Import the generated, Git-ignored `postman/local.environment.json` and select **WebhookDemo Local**.
 3. Run the collection **in order** in Collection Runner, with **250 ms request delay**. Use one iteration.
-4. The collection submits three employees, checks GUIDs and stored details, polls for callbacks, checks final JSON and Provider delivery, then verifies authentication and validation failures.
+4. The collection submits three employees, checks GUIDs and stored details, polls for callbacks, checks final JSON and Provider delivery, then verifies authentication, validation, Gateway pagination and unmapped-route handling.
 5. Expected final outcome: two `Success` records and one `Failed` record. Department `Rejected` deliberately triggers the configurable simulated business failure.
 
 Tokens expire after **15 minutes**. To refresh them, run the `postman` command again and re-import the environment. This local environment contains bearer tokens; do not commit or share it.
 
 The callback polling loop runs only in Collection Runner/Newman. For individual **Send** requests, repeat the GET until final statuses appear. With the default single worker and two-second delay, three employees take roughly six seconds, plus callback delivery time.
 
-Optional headless verification, with both APIs running:
+Optional headless verification, with the Gateway and both APIs running:
 
 ```sh
 npx --yes newman run postman/WebhookDemo.postman_collection.json \
@@ -59,15 +113,15 @@ dotnet run --project WebhookDemo.Tools -- token employee-provider
 
 ## Final project flow
 
-1. Postman sends an array of 1–100 employee records to the Consumer's `POST /api/employees`, using a client JWT.
+1. Postman sends an array of 1–100 employee records to Gateway `POST /consumer/api/employees`, using a client JWT. Ocelot authenticates and forwards the request to the Consumer.
 2. The Consumer validates the entire batch, reserves a durable `submissionId` per employee, serializes each employee, encrypts the JSON, signs the encrypted HTTP body with HMAC-SHA256, and attaches a service JWT.
-3. The Provider receives each encrypted request at its own `POST /api/employees`.
+3. The Consumer sends each encrypted submission through Gateway `/provider/api/employees`; Ocelot checks the Provider JWT audience and forwards to the Provider.
 4. JWT middleware authenticates the request. The endpoint verifies timestamp/HMAC, decrypts the envelope, and validates the JSON and employee fields.
 5. The Provider persists the job and immediately returns **HTTP 202 Accepted**, with its unique `requestId` GUID. It does not wait for simulated processing or callback delivery.
 6. The Consumer stores that GUID against the employee in EF Core and changes `Submitting` to `Pending`.
 7. A hosted background worker reads the Provider's durable queue and applies a simulated delay.
 8. The Provider persists a final JSON result, encrypts it and generates a fresh timestamp, HMAC signature and callback JWT.
-9. The Provider posts the result to the Consumer's configured `/api/webhooks/employee` callback endpoint.
+9. The Provider posts the result through Gateway `/consumer/api/webhooks/employee`; Ocelot checks the callback JWT audience and forwards to the Consumer callback endpoint.
 10. The Consumer authenticates the callback, verifies its signature, decrypts it, and validates its JSON schema.
 11. The Consumer matches `requestId`, `submissionId` and employee details with the original database record.
 12. One atomic database update records the final JSON and `Success` or `Failed`. Identical redeliveries return 200; contradictory final results return 409.
@@ -77,7 +131,7 @@ dotnet run --project WebhookDemo.Tools -- token employee-provider
 
 ## Request and response examples
 
-Consumer `POST http://localhost:5123/api/employees`:
+Postman `POST http://localhost:7000/consumer/api/employees`:
 
 ```http
 Authorization: Bearer <client JWT>
@@ -146,7 +200,7 @@ A transport timeout does **not** prove business failure. `SubmissionUnknown` can
 
 ## Security and configuration
 
-Both APIs read `Security:EncryptionKey`, `Security:HmacKey`, `Security:JwtKey` and `Security:Issuer`. Keys must be distinct Base64-encoded 32-byte values. Missing or malformed keys fail startup. Use `setup` for local development, or configure the corresponding environment variables:
+Both APIs read `Security:EncryptionKey`, `Security:HmacKey`, `Security:JwtKey` and `Security:Issuer`. The Gateway reads only `Security:JwtKey` and `Security:Issuer`. The API keys must be distinct Base64-encoded 32-byte values. Missing or malformed keys fail startup. Use `setup` for local development, or configure the corresponding environment variables:
 
 ```text
 Security__EncryptionKey=<Base64 32-byte key>
@@ -168,13 +222,13 @@ Configuration defaults:
 | Setting | Default |
 |---|---|
 | Consumer `ConnectionStrings:Notification` | `Data Source=notification.db` |
-| Consumer `Provider:BaseUrl` | `http://localhost:5086/` |
+| Consumer `Provider:BaseUrl` | `http://localhost:7000/provider/` |
 | Provider `ConnectionStrings:Provider` | `Data Source=provider.db` |
-| Provider `Processing:CallbackUrl` | `http://localhost:5123/api/webhooks/employee` |
+| Provider `Processing:CallbackUrl` | `http://localhost:7000/consumer/api/webhooks/employee` |
 | Provider `Processing:DelayMilliseconds` | `2000`, configurable from 0 to 60000 |
 | Provider `Processing:RejectedDepartment` | `Rejected` |
 
-SQLite paths are relative to the API process's working directory. With the documented `dotnet run --project ...` commands, each database is created in its API directory. Files are Git-ignored. The initial schema is created automatically with `EnsureCreated`; schema changes require EF migrations or resetting the demo databases **after stopping both APIs**.
+SQLite paths are relative to the API process's working directory. With the documented `dotnet run --project ...` commands, each database is created in its API directory. Files are Git-ignored. The initial schema is created automatically with `EnsureCreated`; schema changes require EF migrations or resetting the demo databases **after stopping the Gateway and both APIs**.
 
 ## Reliability and limits
 
@@ -192,8 +246,9 @@ dotnet build WebhookDemo.slnx --configuration Release
 dotnet test WebhookDemo.Tests/WebhookDemo.Tests.csproj --configuration Release
 ```
 
-Tests host **both real API pipelines**, route their HTTP calls through ASP.NET Core TestServer, and use isolated real SQLite databases. They cover:
+Tests host **the real Ocelot Gateway and both API pipelines**, route their HTTP calls through ASP.NET Core TestServer, and use isolated real SQLite databases. They cover:
 
+- Gateway routing of the complete batch/submission/callback flow, query-string preservation, audience isolation, unmapped routes and downstream service failure.
 - Multiple employees, unique Provider GUIDs, initial Pending states and persisted Success/Failed results.
 - Concurrent submissions and correct employee correlation.
 - Missing/expired/wrong-issuer/wrong-audience JWTs and endpoint permissions.
@@ -204,4 +259,4 @@ Tests host **both real API pipelines**, route their HTTP calls through ASP.NET C
 
 Implementation comments explain the numbered flow, cryptographic ordering, reservation race, atomic updates and durable retry behavior.
 
-Framework references: [JWT bearer validation](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/configure-jwt-bearer-authentication), [hosted background services](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/hosted-services), and [EF Core SQLite](https://learn.microsoft.com/en-us/ef/core/providers/sqlite/).
+Framework references: [Ocelot setup](https://ocelot.readthedocs.io/en/latest/introduction/gettingstarted.html), [Ocelot authentication](https://ocelot.readthedocs.io/en/latest/features/authentication.html), [JWT bearer validation](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/configure-jwt-bearer-authentication), [hosted background services](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/hosted-services), and [EF Core SQLite](https://learn.microsoft.com/en-us/ef/core/providers/sqlite/).

@@ -19,9 +19,18 @@ public static class ServiceExtensions
         services.AddSingleton<SecurePayload>();
         services.AddProblemDetails();
         services.AddExceptionHandler<SecurePayloadExceptionHandler>();
+        return services.AddWebhookJwtAuthentication(configuration, audiences);
+    }
+
+    public static IServiceCollection AddWebhookJwtAuthentication(this IServiceCollection services,
+        IConfiguration configuration, params string[] audiences)
+    {
+        services.AddOptions<JwtOptions>().Bind(configuration.GetSection("Security"))
+            .Validate(s => s.HasValidJwtSettings(), "Configure a Base64 32-byte Security:JwtKey and Security:Issuer. Run the setup tool.")
+            .ValidateOnStart();
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
-            .Configure<IOptions<SecurityOptions>>((options, security) =>
+            .Configure<IOptions<JwtOptions>>((options, security) =>
             {
                 var settings = security.Value;
                 options.TokenValidationParameters = new TokenValidationParameters
