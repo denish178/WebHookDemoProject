@@ -1,0 +1,327 @@
+{
+  "info": {
+    "name": "WebhookDemo - Secure asynchronous employee flow",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Run dotnet run --project WebhookDemo.Tools -- setup, then -- postman. Import the generated local.environment.json and select it. Start both APIs, then run this collection IN ORDER with a 250 ms request delay. Tokens expire after 15 minutes. Regenerate the environment when needed. Service security rejection cases are also covered by the automated .NET tests."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{clientToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "1 - Submit employees",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{consumerUrl}}/api/employees",
+        "description": "Client submits plain employee JSON. Notification.API handles encryption, HMAC and service JWT internally. Rejected is the configured demo business failure.",
+        "body": {
+          "mode": "raw",
+          "raw": "[\n  {\n    \"name\": \"Amit Gupta\",\n    \"department\": \"IT\"\n  },\n  {\n    \"name\": \"Neha Sharma\",\n    \"department\": \"HR\"\n  },\n  {\n    \"name\": \"Raj Patel\",\n    \"department\": \"Rejected\"\n  }\n]",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Batch accepted\", () => pm.response.to.have.status(202));",
+              "const rows = pm.response.json().requests;",
+              "pm.test(\"Three distinct Provider GUIDs\", () => {",
+              "  pm.expect(rows).to.have.length(3);",
+              "  pm.expect(new Set(rows.map(r => r.requestId)).size).to.eql(3);",
+              "  rows.forEach(r => pm.expect(r.requestId).to.match(/^[0-9a-f-]{36}$/i));",
+              "});",
+              "pm.environment.set(\"requestIds\", JSON.stringify(rows.map(r => r.requestId)));",
+              "pm.environment.set(\"submittedEmployees\", JSON.stringify(rows.map(r => ({requestId:r.requestId, name:r.name, department:r.department}))));",
+              "pm.environment.set(\"requestId\", rows.find(r => r.department === \"IT\").requestId);",
+              "pm.environment.set(\"pollCount\", \"0\");"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 - Inspect stored requests",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{consumerUrl}}/api/employees",
+        "description": "GET reads EF Core SQLite records. A Pending row is expected until its asynchronous callback completes."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Database records returned\", () => pm.response.to.have.status(200));",
+              "const rows = pm.response.json();",
+              "const submitted = JSON.parse(pm.environment.get(\"submittedEmployees\"));",
+              "pm.test(\"Each employee is stored against its Provider GUID\", () => {",
+              "  submitted.forEach(employee => {",
+              "    const row = rows.find(r => r.requestId === employee.requestId);",
+              "    pm.expect(row).to.exist;",
+              "    pm.expect(row.name).to.eql(employee.name);",
+              "    pm.expect(row.department).to.eql(employee.department);",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 - Wait for callbacks",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{consumerUrl}}/api/employees",
+        "description": "Run the whole collection with 250 ms delay to poll for up to 80 attempts. A manual Send does not follow the Runner loop; repeat Send until final statuses appear."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Database records returned\", () => pm.response.to.have.status(200));",
+              "const ids = JSON.parse(pm.environment.get(\"requestIds\"));",
+              "const rows = pm.response.json().filter(r => ids.includes(r.requestId));",
+              "const complete = rows.length === ids.length && rows.every(r => [\"Success\", \"Failed\"].includes(r.status));",
+              "const count = Number(pm.environment.get(\"pollCount\") || \"0\") + 1;",
+              "pm.environment.set(\"pollCount\", String(count));",
+              "if (!complete && count < 80) {",
+              "  // Collection Runner/Newman follows this loop. Set a 250 ms request delay.",
+              "  pm.execution.setNextRequest(\"3 - Wait for callbacks\");",
+              "} else {",
+              "  pm.test(\"All callbacks reached a final status\", () => pm.expect(complete).to.eql(true));",
+              "  pm.test(\"Two successes and one simulated business failure\", () => {",
+              "    pm.expect(rows.filter(r => r.status === \"Success\")).to.have.length(2);",
+              "    pm.expect(rows.filter(r => r.status === \"Failed\")).to.have.length(1);",
+              "  });",
+              "  pm.test(\"Final callback JSON matches GUID and original employee\", () => {",
+              "    rows.forEach(row => {",
+              "      const result = JSON.parse(row.finalResponseJson);",
+              "      pm.expect(result.requestId).to.eql(row.requestId);",
+              "      pm.expect(result.submissionId).to.eql(row.submissionId);",
+              "      pm.expect(result.employee.name).to.eql(row.name);",
+              "      pm.expect(result.employee.department).to.eql(row.department);",
+              "      pm.expect(result.status).to.eql(row.status);",
+              "    });",
+              "  });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 - Inspect final employee",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{consumerUrl}}/api/employees/{{requestId}}",
+        "description": ""
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Final employee record\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const row = pm.response.json();",
+              "  pm.expect(row.status).to.eql(\"Success\");",
+              "  pm.expect(row.finalResponseJson).to.be.a(\"string\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 - Inspect Provider delivery",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{providerUrl}}/api/employees/requests/{{requestId}}",
+        "description": "",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{providerToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Provider delivered the callback\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  const job = pm.response.json();",
+              "  pm.expect(job.delivered).to.eql(true);",
+              "  pm.expect(job.callbackAttempts).to.be.at.least(1);",
+              "  pm.expect(job.processingStatus).to.eql(\"Processed\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6 - Reject unauthenticated client",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{consumerUrl}}/api/employees",
+        "description": "",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Missing client JWT is rejected\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7 - Reject invalid employee batch",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{consumerUrl}}/api/employees",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "[\n  {\n    \"name\": \"\",\n    \"department\": \"IT\"\n  }\n]",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Invalid employee rejected\", () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8 - Reject unauthenticated callback",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{consumerUrl}}/api/webhooks/employee",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Missing callback JWT is rejected\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9 - Reject client token on callback",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{consumerUrl}}/api/webhooks/employee",
+        "description": "",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Client cannot invoke service callback\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

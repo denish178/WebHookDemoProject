@@ -16,3 +16,9 @@ obj/
 
 # Logs
 *.log
+# Local EF Core databases and generated short-lived Postman credentials
+*.db
+*.db-shm
+*.db-wal
+postman/local.environment.json
+TestResults/

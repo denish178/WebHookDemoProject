@@ -9,6 +9,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" />
+    <ProjectReference Include="../Webhook.Shared/Webhook.Shared.csproj" />
   </ItemGroup>
 
 </Project>

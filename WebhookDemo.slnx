@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="EmployeeManagement.API/EmployeeManagement.API.csproj" />
+  <Project Path="Notification.API/Notification.API.csproj" />
+  <Project Path="Webhook.Shared/Webhook.Shared.csproj" />
+  <Project Path="WebhookDemo.Tests/WebhookDemo.Tests.csproj" />
+  <Project Path="WebhookDemo.Tools/WebhookDemo.Tools.csproj" />
+</Solution>

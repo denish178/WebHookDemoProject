@@ -1,11 +1,11 @@
-@EmployeeManagement.API_HostAddress = http://localhost:5086
+# The Provider accepts an encrypted envelope, not plain employee JSON.
+# Submit employees through Notification.API/Notification.API.http or the Postman collection.
+# For diagnostics, generate a Provider token and paste it below:
+# dotnet run --project WebhookDemo.Tools -- token employee-provider
+@provider = http://localhost:5086
+@providerToken = REPLACE_WITH_PROVIDER_JWT
+@requestId = 00000000-0000-0000-0000-000000000000
 
-GET {{EmployeeManagement.API_HostAddress}}/openapi/v1.json
-Accept: application/json
-
-###
-
-GET {{EmployeeManagement.API_HostAddress}}/weatherforecast/
-Accept: application/json
-
-###
+### Inspect durable processing and callback delivery for the returned Provider GUID.
+GET {{provider}}/api/employees/requests/{{requestId}}
+Authorization: Bearer {{providerToken}}
