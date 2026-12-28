@@ -5,9 +5,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using Webhook.Shared;
 
-const string consumerSecrets = "e9e913ec-c6bc-4318-a852-6a255ee22681";
-const string providerSecrets = "69dc6fbd-e401-4d7e-95ac-ea0a84423b33";
-const string gatewaySecrets = "e38a9cab-41eb-4b07-b51d-3affd54c9261";
+var consumerSecrets = GetUserSecretsId(
+    "Notification.API/Notification.API.csproj");
+
+var providerSecrets = GetUserSecretsId(
+    "EmployeeManagement.API/EmployeeManagement.API.csproj");
+
+var gatewaySecrets = GetUserSecretsId(
+    "ApiGateway/ApiGateway.csproj");
 var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
 var command = args.FirstOrDefault() ?? "help";
 if (command == "setup")
@@ -82,4 +87,14 @@ else if (command is "token" or "postman")
 else
 {
     Console.WriteLine("From the repository root: dotnet run --project WebhookDemo.Tools -- <setup|postman|token [audience]>");
+}
+
+static string GetUserSecretsId(string projectPath)
+{
+    var document = System.Xml.Linq.XDocument.Load(projectPath);
+
+    return document.Descendants("UserSecretsId")
+        .FirstOrDefault()?.Value
+        ?? throw new InvalidOperationException(
+            $"UserSecretsId not found in {projectPath}");
 }
