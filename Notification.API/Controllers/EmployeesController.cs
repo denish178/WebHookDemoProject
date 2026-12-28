@@ -29,6 +29,7 @@ public sealed class EmployeesController(NotificationDbContext db, ProviderClient
         }).ToList();
         db.EmployeeRequests.AddRange(records);
         await db.SaveChangesAsync();
+
         foreach (var record in records)
         {
             try

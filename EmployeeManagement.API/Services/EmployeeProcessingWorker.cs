@@ -32,7 +32,7 @@ public sealed class EmployeeProcessingWorker(IServiceScopeFactory scopes, IHttpC
                     .OrderBy(j => j.NextAttemptAt).FirstOrDefaultAsync(stoppingToken);
                 if (job is null)
                 {
-                    await Task.Delay(100, stoppingToken);
+                    await Task.Delay(1000, stoppingToken);
                     continue;
                 }
                 if (job.ResultJson is null)
