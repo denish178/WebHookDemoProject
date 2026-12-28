@@ -1,40 +1,33 @@
+using Microsoft.EntityFrameworkCore;
+using Notification.API.Data;
 using Notification.API.Services;
+using Webhook.Shared;
 
 var builder = WebApplication.CreateBuilder(args);
-
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
+builder.Services.AddSecureWebhooks(builder.Configuration, SecurityAudience.Client, SecurityAudience.Callback);
+builder.Services.AddDbContext<NotificationDbContext>(options => options.UseSqlite(
+    builder.Configuration.GetConnectionString("Notification") ?? "Data Source=notification.db"));
 
-// Replay protection store
-builder.Services.AddSingleton<ProcessedEventStore>();
+builder.Services.AddHttpClient<ProviderClient>(client =>
+{
+    client.BaseAddress = new Uri(builder.Configuration["Provider:BaseUrl"] ?? "http://localhost:7000/provider/");
+    client.Timeout = TimeSpan.FromSeconds(10);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
 var app = builder.Build();
+using (var scope = app.Services.CreateScope())
+    scope.ServiceProvider.GetRequiredService<NotificationDbContext>().Database.EnsureCreated();
 
-// Global Exception Handling
-app.UseExceptionHandler(errorApp =>
-{
-    errorApp.Run(async context =>
-    {
-        context.Response.StatusCode =
-            StatusCodes.Status500InternalServerError;
+app.UseExceptionHandler(); //Unhandled exceptions ko centrally handle karta hai.
 
-        context.Response.ContentType = "application/json";
+if (app.Environment.IsDevelopment()) app.MapOpenApi(); //Development environment mein OpenAPI document expose karta hai.
+ 
+app.UseAuthentication(); //JWT authentication.
+app.UseAuthorization(); //Authorization.
 
-        await context.Response.WriteAsJsonAsync(new
-        {
-            message = "An unexpected server error occurred."
-        });
-    });
-});
+app.MapControllers(); //Controller endpoints map karta hai.
+app.Run(); //Starts the Application.
 
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
-
-app.UseHttpsRedirection();
-app.MapControllers();
-
-app.Run();
-
-public partial class Program { }
+public partial class Program { } //helps testing projects to access Program class , especially integration testing.

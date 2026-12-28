@@ -1,11 +1,25 @@
-@Notification.API_HostAddress = http://localhost:5123
+# Step 1: Start ApiGateway and both APIs, then generate a client token:
+# dotnet run --project WebhookDemo.Tools -- token
+# Paste ONLY the printed JWT below. Tokens expire after 15 minutes.
+@consumer = http://localhost:7000/consumer
+@clientToken = REPLACE_WITH_CLIENT_JWT
 
-GET {{Notification.API_HostAddress}}/openapi/v1.json
-Accept: application/json
+### Submit multiple employees. Expect HTTP 202 and a unique requestId per employee.
+POST {{consumer}}/api/employees
+Authorization: Bearer {{clientToken}}
+Content-Type: application/json
 
-###
+[
+  { "name": "Amit Gupta", "department": "IT" },
+  { "name": "Neha Sharma", "department": "HR" },
+  { "name": "Raj Patel", "department": "Rejected" }
+]
 
-GET {{Notification.API_HostAddress}}/weatherforecast/
-Accept: application/json
+### Wait a few seconds, then inspect Pending -> Success/Failed in the database.
+GET {{consumer}}/api/employees
+Authorization: Bearer {{clientToken}}
 
-###
+### Replace this GUID with a requestId returned by the POST.
+@requestId = 00000000-0000-0000-0000-000000000000
+GET {{consumer}}/api/employees/{{requestId}}
+Authorization: Bearer {{clientToken}}

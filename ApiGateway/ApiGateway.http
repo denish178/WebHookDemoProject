@@ -1,0 +1,27 @@
+# Start the Gateway and both APIs using the README commands.
+# Run: dotnet run --project WebhookDemo.Tools -- token
+# Paste the printed client JWT below (expires in 15 minutes).
+@gateway = http://localhost:7000
+@clientToken = REPLACE_WITH_CLIENT_JWT
+
+### Submit a batch through Ocelot. Both internal service hops also use this Gateway.
+POST {{gateway}}/consumer/api/employees
+Authorization: Bearer {{clientToken}}
+Content-Type: application/json
+
+[
+  { "name": "Amit Gupta", "department": "IT" },
+  { "name": "Neha Sharma", "department": "HR" },
+  { "name": "Raj Patel", "department": "Rejected" }
+]
+
+### Read final results after the callbacks arrive.
+GET {{gateway}}/consumer/api/employees?skip=0&take=100
+Authorization: Bearer {{clientToken}}
+
+### Missing JWT: expect 401 from the Gateway.
+GET {{gateway}}/consumer/api/employees
+
+### Unconfigured route: expect 404.
+GET {{gateway}}/unconfigured
+Authorization: Bearer {{clientToken}}
